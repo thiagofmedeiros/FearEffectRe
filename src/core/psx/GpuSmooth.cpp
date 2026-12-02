@@ -222,7 +222,7 @@ bool Gpu::drawBetween(const Pass& a, const Pass& b, float t, const std::vector<u
             moved[q.xy[k]] = {r.x[k] + (q.x[k] - r.x[k]) * t, r.y[k] + (q.y[k] - r.y[k]) * t, b.precise[q.xy[k]][2]};
     }
     matched = total ? found * 100 / total : 100;
-    if (total == 0 || matched < 60) return false;  // a cut, or nothing that moves
+    if (b.meshes.empty() ? total == 0 || matched < 60 : total > 0 && matched < 60) return false;  // a cut, or nothing that moves
 
     // ---- draw B again over its snapshot, with the matched vertices moved ------
     vram = textures;
@@ -231,11 +231,64 @@ bool Gpu::drawBetween(const Pass& a, const Pass& b, float t, const std::vector<u
     cmdPrecise.clear();
     loading = storing = polyline = false;
     preciseCache.clear();
+    // the remaster models: each pose halfway from where it was in A
+    ++listSerial;
+    size_t nextMesh = 0;
+    auto meshesBefore = [&](size_t word) {
+        for (; nextMesh < b.meshes.size() && b.meshes[nextMesh].first <= word; ++nextMesh) {
+            const HwMeshDraw& q = *b.meshes[nextMesh].second;
+            if (!hw) continue;
+            HwMeshDraw d = q;
+            d.pass = listSerial;
+            for (const auto& [at, r] : a.meshes) {
+                if (r->actor != q.actor || r->mesh != q.mesh || r->nbones != q.nbones) continue;
+                // a jump (a cut inside the model's motion): not blended
+                float far = 0;
+                for (int k = 0; k < q.nbones; ++k)
+                    for (int c = 3; c < 12; c += 4) far = std::max(far, std::fabs(r->bones[k * 12 + c] - q.bones[k * 12 + c]));
+                if (far > 400) break;
+                float from[HwMeshDraw::kMaxBones * 12];
+                std::copy(r->bones, r->bones + q.nbones * 12, from);
+                if (r->hasCam && q.hasCam) {
+                    // a moving camera: the pose before, seen with this picture's
+                    // camera (the background shown is this picture's)
+                    const float* G = r->camV;
+                    float Gi[9];
+                    for (int i = 0; i < 3; i++) {
+                        Gi[i * 3] = G[i];
+                        Gi[i * 3 + 1] = G[3 + i] / (0.625f * 0.625f);
+                        Gi[i * 3 + 2] = G[6 + i];
+                    }
+                    const float* V = q.camV;
+                    for (int p = 0; p < q.nbones; ++p) {
+                        float* b = from + p * 12;
+                        float R[9], tw[3], dd[3];
+                        for (int i = 0; i < 3; i++)
+                            for (int j = 0; j < 3; j++) R[i * 3 + j] = Gi[i * 3] * b[j] + Gi[i * 3 + 1] * b[4 + j] + Gi[i * 3 + 2] * b[8 + j];
+                        for (int i = 0; i < 3; i++) tw[i] = Gi[i * 3] * b[3] + Gi[i * 3 + 1] * b[7] + Gi[i * 3 + 2] * b[11] + r->camE[i];
+                        for (int i = 0; i < 3; i++) dd[i] = tw[i] - q.camE[i];
+                        for (int i = 0; i < 3; i++) {
+                            for (int j = 0; j < 3; j++) b[i * 4 + j] = V[i * 3] * R[j] + V[i * 3 + 1] * R[3 + j] + V[i * 3 + 2] * R[6 + j];
+                            b[i * 4 + 3] = V[i * 3] * dd[0] + V[i * 3 + 1] * dd[1] + V[i * 3 + 2] * dd[2];
+                        }
+                    }
+                }
+                for (int k = 0; k < q.nbones * 12; ++k) d.bones[k] = from[k] + (q.bones[k] - from[k]) * t;
+                d.h = r->h + (q.h - r->h) * t;
+                d.ofx = r->ofx + (q.ofx - r->ofx) * t;
+                d.ofy = r->ofy + (q.ofy - r->ofy) * t;
+                break;
+            }
+            hw->mesh(d);
+        }
+    };
     for (size_t i = 0; i < b.words.size(); ++i) {
+        if (nextMesh < b.meshes.size()) meshesBefore(i);
         const auto& m = moved[i];
         if (!std::isnan(m[0])) gp0Precise(b.words[i], m[0], m[1], m[2]);
         else gp0(b.words[i]);
     }
+    meshesBefore(SIZE_MAX);
     return true;
 }
 

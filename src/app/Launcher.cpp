@@ -11,6 +11,8 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+#include <commctrl.h>
+#include <shellapi.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -56,14 +58,89 @@ std::vector<Display> listDisplays() {
 
 namespace {
 
-enum : int { kIdPath = 101, kIdBrowse, kIdResolution, kIdFullscreen, kIdPlay, kIdQuit, kIdDisplay, kIdVideo, kIdBuildCache, kIdModern, kIdWidescreen, kIdHealth, kIdAmmo, kIdControls, kIdCheats, kIdSmooth };
+enum : int { kIdPath = 101, kIdBrowse, kIdResolution, kIdFullscreen, kIdPlay, kIdQuit, kIdDisplay, kIdVideo, kIdBuildCache, kIdModern, kIdWidescreen, kIdHealth, kIdAmmo, kIdControls, kIdCheats, kIdSmooth, kIdModels, kIdInstallPack, kIdDownload };
+
+// where the Fear Effect Remaster project offers its asset pack (the remastered characters)
+const wchar_t* const kRemasterDownloads = L"https://feremaster.us/downloads";
 
 struct State {
     HWND path = nullptr, combo = nullptr, full = nullptr, display = nullptr;
     HWND video = nullptr, modern = nullptr, widescreen = nullptr, health = nullptr, ammo = nullptr;
-    HWND moreCheats = nullptr, smooth = nullptr;
+    HWND moreCheats = nullptr, smooth = nullptr, models = nullptr;
     bool play = false, done = false;
 };
+
+// ---- the look: a dark title band, a white body with titled sections, a grey footer ----
+constexpr int kIdSection = 900;  // section titles (drawn in the accent colour)
+constexpr int kIdHint = 950;     // small grey notes
+constexpr int kHeaderH = 72, kFooterH = 60, kClientW = 620;
+constexpr COLORREF kHeaderBg = RGB(24, 26, 32), kHeaderText = RGB(240, 240, 240), kHeaderSub = RGB(150, 156, 168);
+constexpr COLORREF kAccent = RGB(176, 30, 40), kHint = RGB(110, 110, 110), kBody = RGB(255, 255, 255), kFooterBg = RGB(243, 243, 243);
+
+struct Theme {
+    int dpi = 96;
+    HFONT body = nullptr, section = nullptr, title = nullptr, sub = nullptr, hint = nullptr;
+    HBRUSH bodyBrush = nullptr, footerBrush = nullptr, headerBrush = nullptr;
+    int clientH = 0;
+    int px(int v) const { return MulDiv(v, dpi, 96); }
+};
+Theme theme;
+
+HFONT makeFont(int pt, int weight, const wchar_t* face = L"Segoe UI") {
+    LOGFONTW lf{};
+    lf.lfHeight = -MulDiv(pt, theme.dpi, 72);
+    lf.lfWeight = weight;
+    lf.lfQuality = CLEARTYPE_QUALITY;
+    wcscpy_s(lf.lfFaceName, face);
+    return CreateFontIndirectW(&lf);
+}
+
+void paintLauncher(HWND hwnd) {
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(hwnd, &ps);
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    RECT head{0, 0, rc.right, theme.px(kHeaderH)};
+    FillRect(dc, &head, theme.headerBrush);
+    RECT body{0, head.bottom, rc.right, rc.bottom - theme.px(kFooterH)};
+    FillRect(dc, &body, theme.bodyBrush);
+    RECT foot{0, body.bottom, rc.right, rc.bottom};
+    FillRect(dc, &foot, theme.footerBrush);
+    // a thin line above the footer
+    RECT line{0, body.bottom, rc.right, body.bottom + 1};
+    HBRUSH lineBrush = CreateSolidBrush(RGB(222, 222, 222));
+    FillRect(dc, &line, lineBrush);
+    DeleteObject(lineBrush);
+    // the title band: the game's name, and what this is
+    SetBkMode(dc, TRANSPARENT);
+    RECT accent{0, head.bottom - theme.px(3), rc.right, head.bottom};
+    HBRUSH accentBrush = CreateSolidBrush(kAccent);
+    FillRect(dc, &accent, accentBrush);
+    DeleteObject(accentBrush);
+    SelectObject(dc, theme.title);
+    SetTextColor(dc, kHeaderText);
+    RECT t{theme.px(24), theme.px(12), rc.right, theme.px(44)};
+    DrawTextW(dc, L"FEAR EFFECT", -1, &t, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(dc, theme.sub);
+    SetTextColor(dc, kHeaderSub);
+    RECT s{theme.px(24), theme.px(42), rc.right, theme.px(64)};
+    DrawTextW(dc, L"Native PC version  \x2022  plays from your own discs", -1, &s, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    EndPaint(hwnd, &ps);
+}
+
+// controls on the white body take its colour; on the footer, the footer's
+LRESULT controlColour(HWND hwnd, HDC dc, HWND control) {
+    RECT r;
+    GetWindowRect(control, &r);
+    POINT p{r.left, r.top};
+    ScreenToClient(hwnd, &p);
+    const bool footer = p.y >= theme.clientH - theme.px(kFooterH);
+    const int id = GetDlgCtrlID(control);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, id == kIdSection ? kAccent : id == kIdHint ? kHint : GetSysColor(COLOR_WINDOWTEXT));
+    SetBkColor(dc, footer ? kFooterBg : kBody);
+    return reinterpret_cast<LRESULT>(footer ? theme.footerBrush : theme.bodyBrush);
+}
 
 // "More cheats..." shows how many of the cheat list are on.
 void showCheatCount(HWND button) {
@@ -156,6 +233,21 @@ std::wstring windowText(HWND h) {
 LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* st = reinterpret_cast<State*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (msg) {
+        case WM_PAINT:
+            paintLauncher(hwnd);
+            return 0;
+        case WM_ERASEBKGND:
+            return 1;  // painted whole in WM_PAINT
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORBTN:
+            return controlColour(hwnd, reinterpret_cast<HDC>(wp), reinterpret_cast<HWND>(lp));
+        case WM_NOTIFY: {
+            // the download link: the Remaster project's page, in the browser
+            const auto* n = reinterpret_cast<const NMHDR*>(lp);
+            if (n->idFrom == kIdDownload && (n->code == NM_CLICK || n->code == NM_RETURN))
+                ShellExecuteW(hwnd, L"open", kRemasterDownloads, nullptr, nullptr, SW_SHOWNORMAL);
+            break;
+        }
         case WM_COMMAND:
             if (!st) break;
             switch (LOWORD(wp)) {
@@ -219,7 +311,7 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     wchar_t exe[MAX_PATH];
                     GetModuleFileNameW(nullptr, exe, MAX_PATH);
                     std::wstring cmd = L"\"" + std::wstring(exe) + L"\" \"" + disc + L"\" " +
-                                       (seedvr ? L"--build-seedvr2-cache" : L"--build-hd-cache");
+                                       (seedvr ? L"--build-seedvr2-cache --pause" : L"--build-hd-cache --pause");
                     STARTUPINFOW si{};
                     si.cb = sizeof si;
                     PROCESS_INFORMATION pi{};
@@ -227,6 +319,39 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                                        nullptr, &si, &pi)) {
                         CloseHandle(pi.hThread);
                         CloseHandle(pi.hProcess);
+                    }
+                    return 0;
+                }
+                case kIdInstallPack: {
+                    // the Fear Effect Remaster's asset pack, downloaded by the player from the Remaster project
+                    if (MessageBoxW(hwnd,
+                                    L"The remastered characters come from the Fear Effect Remaster project's asset pack "
+                                    L"(fe1-assets-*.7z, about 15 GB), downloaded from feremaster.us/downloads.\n\n"
+                                    L"Installing takes the models out of it (about 1 GB) and "
+                                    L"compresses them into the remaster folder next to the program. The .7z is deleted "
+                                    L"once it has been installed (it is kept if anything fails).\n\nChoose the pack now?",
+                                    L"Install asset pack", MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+                        return 0;
+                    wchar_t file[MAX_PATH] = L"";
+                    OPENFILENAMEW ofn{};
+                    ofn.lStructSize = sizeof ofn;
+                    ofn.hwndOwner = hwnd;
+                    ofn.lpstrFilter = L"Fear Effect Remaster asset pack (fe1-assets-*.7z)\0fe1-assets*.7z\0All files\0*.*\0";
+                    ofn.lpstrFile = file;
+                    ofn.nMaxFile = MAX_PATH;
+                    ofn.lpstrTitle = L"Select the Fear Effect Remaster asset pack";
+                    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+                    if (!GetOpenFileNameW(&ofn)) return 0;
+                    wchar_t exe[MAX_PATH];
+                    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+                    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" - --install-remaster \"" + file + L"\" --pause";
+                    STARTUPINFOW si{};
+                    si.cb = sizeof si;
+                    PROCESS_INFORMATION pi{};
+                    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr, nullptr, &si, &pi)) {
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                        SendMessageW(st->models, BM_SETCHECK, BST_CHECKED, 0);
                     }
                     return 0;
                 }
@@ -271,83 +396,168 @@ bool runLauncher(LaunchSettings& settings) {
     bool modern = GetPrivateProfileIntW(L"launcher", L"modern", settings.modern ? 1 : 0, ini.c_str()) != 0;
     bool wide = GetPrivateProfileIntW(L"launcher", L"widescreen", settings.widescreen ? 1 : 0, ini.c_str()) != 0;
     bool smooth = GetPrivateProfileIntW(L"launcher", L"smooth", settings.smooth ? 1 : 0, ini.c_str()) != 0;
+    bool models = GetPrivateProfileIntW(L"launcher", L"models", settings.models ? 1 : 0, ini.c_str()) != 0;
     bool health = GetPrivateProfileIntW(L"cheats", L"health", settings.infiniteHealth ? 1 : 0, ini.c_str()) != 0;
     bool ammo = GetPrivateProfileIntW(L"cheats", L"ammo", settings.infiniteAmmo ? 1 : 0, ini.c_str()) != 0;
-    // the display row is only there when there is a choice to make
-    const int extra = displays.size() > 1 ? 32 : 0;
+    const bool multiDisplay = displays.size() > 1;  // the display row is only there when there is a choice
 
     HINSTANCE inst = GetModuleHandleW(nullptr);
+    {
+        HDC screen = GetDC(nullptr);
+        theme.dpi = GetDeviceCaps(screen, LOGPIXELSY);
+        ReleaseDC(nullptr, screen);
+    }
+    theme.body = makeFont(9, FW_NORMAL);
+    theme.section = makeFont(9, FW_SEMIBOLD);
+    theme.title = makeFont(17, FW_BOLD);
+    theme.sub = makeFont(9, FW_NORMAL);
+    theme.hint = makeFont(8, FW_NORMAL);
+    theme.bodyBrush = CreateSolidBrush(kBody);
+    theme.footerBrush = CreateSolidBrush(kFooterBg);
+    theme.headerBrush = CreateSolidBrush(kHeaderBg);
+
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
     wc.hInstance = inst;
     wc.lpszClassName = L"FearEffectReLauncher";
     wc.hCursor = LoadCursorW(nullptr, reinterpret_cast<LPCWSTR>(IDC_ARROW));
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(static_cast<INT_PTR>(COLOR_BTNFACE + 1));
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    wc.hbrBackground = nullptr;  // painted in WM_PAINT
     RegisterClassW(&wc);
 
+    // layout, in 96-dpi units: two columns under the disc row
+    const int L = 24, colW = 272, R = L + colW + 28, top = kHeaderH + 16;
+    const int leftBottom = top + 56 + 34 + (multiDisplay ? 32 : 0) + 26 + 34 + 32 + 26 + 26 + 28;
+    const int rightBottom = top + 56 + 8 + 26 + 30 + 40 + 26 + 30 + 40 + 26 + 30 + 28 + 24;
+    const int bodyBottom = std::max(leftBottom, rightBottom);
+    const int clientH = bodyBottom + kFooterH;
+
     const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r{0, 0, 520, 326 + extra};
+    RECT r{0, 0, theme.px(kClientW), theme.px(clientH)};
     AdjustWindowRect(&r, style, FALSE);
     int w = r.right - r.left, h = r.bottom - r.top;
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"FearEffectRe", style, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
                               (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, nullptr, nullptr, inst, nullptr);
     if (!hwnd) return false;
+    {
+        RECT cr;
+        GetClientRect(hwnd, &cr);
+        theme.clientH = cr.bottom;
+    }
 
     State st;
-    HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
-    auto make = [&](const wchar_t* cls, const wchar_t* text, DWORD extra, int x, int y, int cw, int ch, int id) {
-        HWND c = CreateWindowW(cls, text, WS_CHILD | WS_VISIBLE | extra, x, y, cw, ch, hwnd,
-                               reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst, nullptr);
-        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    INITCOMMONCONTROLSEX icc{sizeof icc, ICC_LINK_CLASS | ICC_TAB_CLASSES};
+    InitCommonControlsEx(&icc);
+    HWND tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
+                                CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, inst, nullptr);
+    SendMessageW(tips, TTM_SETMAXTIPWIDTH, 0, theme.px(360));
+    auto tip = [&](HWND c, const wchar_t* text) {
+        TOOLINFOW ti{};
+        ti.cbSize = sizeof ti;
+        ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+        ti.hwnd = hwnd;
+        ti.uId = reinterpret_cast<UINT_PTR>(c);
+        ti.lpszText = const_cast<wchar_t*>(text);
+        SendMessageW(tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
+    };
+    auto make = [&](const wchar_t* cls, const wchar_t* text, DWORD extraStyle, int x, int y, int cw, int ch, int id,
+                    HFONT font = nullptr) {
+        HWND c = CreateWindowW(cls, text, WS_CHILD | WS_VISIBLE | extraStyle, theme.px(x), theme.px(y), theme.px(cw), theme.px(ch),
+                               hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst, nullptr);
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font ? font : theme.body), TRUE);
         return c;
     };
-    make(L"STATIC", L"Disc 1 image (Fear Effect, USA):", 0, 16, 14, 400, 18, 0);
-    st.path = make(L"EDIT", disc.c_str(), WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL, 16, 36, 394, 24, kIdPath);
-    make(L"BUTTON", L"Browse...", WS_TABSTOP, 418, 35, 86, 26, kIdBrowse);
-    make(L"STATIC", L"Resolution:", 0, 16, 80, 80, 18, 0);
-    st.combo = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 100, 76, 220, 200, kIdResolution);
+    auto section = [&](const wchar_t* text, int x, int y) { make(L"STATIC", text, 0, x, y, colW, 18, kIdSection, theme.section); };
+    auto check = [&](HWND c, bool on) { SendMessageW(c, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); };
+
+    // the game disc
+    section(L"GAME DISC", L, top);
+    st.path = make(L"EDIT", disc.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, L, top + 22, kClientW - 2 * L - 104, 26, kIdPath);
+    SetWindowLongPtrW(st.path, GWL_EXSTYLE, GetWindowLongPtrW(st.path, GWL_EXSTYLE) | WS_EX_CLIENTEDGE);
+    SetWindowPos(st.path, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+    SendMessageW(st.path, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Fear Effect (USA) disc 1: .cue, .bin or .iso"));
+    make(L"BUTTON", L"Browse\x2026", WS_TABSTOP, kClientW - L - 96, top + 21, 96, 28, kIdBrowse);
+
+    // left column: display and picture
+    int y = top + 56 + 8;
+    section(L"DISPLAY", L, y);
+    y += 26;
+    make(L"STATIC", L"Resolution", SS_CENTERIMAGE, L, y, 76, 26, 0);
+    st.combo = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, L + 80, y, colW - 80, 200, kIdResolution);
     for (const auto& item : kResolutions) SendMessageW(st.combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(item.label));
     SendMessageW(st.combo, CB_SETCURSEL, static_cast<WPARAM>(res), 0);
-    st.full = make(L"BUTTON", L"Fullscreen", WS_TABSTOP | BS_AUTOCHECKBOX, 340, 78, 120, 20, kIdFullscreen);
-    SendMessageW(st.full, BM_SETCHECK, full ? BST_CHECKED : BST_UNCHECKED, 0);
-    if (extra) {
-        make(L"STATIC", L"Display:", 0, 16, 112, 80, 18, 0);
-        st.display = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 100, 108, 300, 200, kIdDisplay);
+    if (multiDisplay) {
+        y += 32;
+        make(L"STATIC", L"Monitor", SS_CENTERIMAGE, L, y, 76, 26, 0);
+        st.display = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, L + 80, y, colW - 80, 200, kIdDisplay);
         for (size_t i = 0; i < displays.size(); ++i) {
-            std::wstring label = L"Display " + std::to_wstring(i + 1) + L" (" + std::to_wstring(displays[i].width) + L" x " +
-                                 std::to_wstring(displays[i].height) + (displays[i].primary ? L", primary)" : L")");
+            std::wstring label = L"Display " + std::to_wstring(i + 1) + L"  (" + std::to_wstring(displays[i].width) + L" \x00D7 " +
+                                 std::to_wstring(displays[i].height) + (displays[i].primary ? L", main)" : L")");
             SendMessageW(st.display, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
         SendMessageW(st.display, CB_SETCURSEL, static_cast<WPARAM>(disp), 0);
     }
-    make(L"STATIC", L"Video:", 0, 16, 112 + extra, 80, 18, 0);
-    st.video = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 100, 108 + extra, 404, 200, kIdVideo);
-    for (const wchar_t* label : {L"Original (movies and backgrounds as they are)",
-                                 L"AI upscale, fast (live on the graphics card)",
-                                 L"AI upscale, best (cached; slow the first time)",
-                                 L"AI upscale, SeedVR2 (steadiest movies; build its HD cache first)"})
+    y += 34;
+    st.full = make(L"BUTTON", L"Fullscreen", WS_TABSTOP | BS_AUTOCHECKBOX, L, y, colW, 22, kIdFullscreen);
+    check(st.full, full);
+    y += 34;
+    section(L"PICTURE", L, y);
+    y += 26;
+    make(L"STATIC", L"Movies", SS_CENTERIMAGE, L, y, 76, 26, 0);
+    st.video = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, L + 80, y, colW - 80, 200, kIdVideo);
+    for (const wchar_t* label : {L"Original", L"AI upscale \x2013 fast", L"AI upscale \x2013 best", L"AI upscale \x2013 SeedVR2"})
         SendMessageW(st.video, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
     SendMessageW(st.video, CB_SETCURSEL, static_cast<WPARAM>(vid), 0);
-    st.modern = make(L"BUTTON", L"Modern movement (walk where the stick points on screen)",
-                     WS_TABSTOP | BS_AUTOCHECKBOX, 16, 142 + extra, 488, 20, kIdModern);
-    SendMessageW(st.modern, BM_SETCHECK, modern ? BST_CHECKED : BST_UNCHECKED, 0);
-    st.widescreen = make(L"BUTTON", L"Widescreen (gameplay and movies without the black bands)",
-                         WS_TABSTOP | BS_AUTOCHECKBOX, 16, 168 + extra, 488, 20, kIdWidescreen);
-    st.smooth = make(L"BUTTON", L"Smooth 60 fps (frames drawn in between the game's)", WS_TABSTOP | BS_AUTOCHECKBOX, 16, 194 + extra, 488, 20, kIdSmooth);
-    SendMessageW(st.smooth, BM_SETCHECK, smooth ? BST_CHECKED : BST_UNCHECKED, 0);
-    SendMessageW(st.widescreen, BM_SETCHECK, wide ? BST_CHECKED : BST_UNCHECKED, 0);
-    make(L"STATIC", L"Cheats:", 0, 16, 222 + extra, 80, 18, 0);
-    st.health = make(L"BUTTON", L"Infinite health", WS_TABSTOP | BS_AUTOCHECKBOX, 100, 220 + extra, 140, 20, kIdHealth);
-    SendMessageW(st.health, BM_SETCHECK, health ? BST_CHECKED : BST_UNCHECKED, 0);
-    st.ammo = make(L"BUTTON", L"Infinite ammo", WS_TABSTOP | BS_AUTOCHECKBOX, 250, 220 + extra, 140, 20, kIdAmmo);
-    st.moreCheats = make(L"BUTTON", L"More cheats...", WS_TABSTOP, 394, 216 + extra, 110, 28, kIdCheats);
+    tip(st.video, L"How movies and backgrounds are enlarged.\n\nOriginal: as they are.\nFast: live on the graphics card.\n"
+                  L"Best: a large AI model, cached (slow the first time; Build HD cache does it ahead).\n"
+                  L"SeedVR2: the steadiest movies, from its own cache only (build it first).");
+    y += 34;
+    st.widescreen = make(L"BUTTON", L"Widescreen", WS_TABSTOP | BS_AUTOCHECKBOX, L, y, colW, 22, kIdWidescreen);
+    check(st.widescreen, wide);
+    tip(st.widescreen, L"Gameplay and movies fill the width, without the black bands. Menus stay 4:3.");
+    y += 26;
+    st.smooth = make(L"BUTTON", L"Smooth 60 fps", WS_TABSTOP | BS_AUTOCHECKBOX, L, y, colW, 22, kIdSmooth);
+    check(st.smooth, smooth);
+    tip(st.smooth, L"A frame drawn in between each two of the game's (the picture is shown 1/60 s later).");
+
+    // right column: characters, controls, cheats
+    y = top + 56 + 8;
+    section(L"CHARACTERS", R, y);
+    y += 26;
+    st.models = make(L"BUTTON", L"Remastered characters", WS_TABSTOP | BS_AUTOCHECKBOX, R, y, colW, 22, kIdModels);
+    check(st.models, models);
+    tip(st.models, L"The Fear Effect Remaster project's remodelled characters, weapons and props, with soft shadows. "
+                   L"Needs their asset pack: download it, then Install asset pack.");
+    y += 30;
+    make(L"BUTTON", L"Install asset pack\x2026", WS_TABSTOP, R, y, 150, 28, kIdInstallPack);
+    make(WC_LINK, L"<a>Get the models</a>", WS_TABSTOP, R + 162, y + 5, colW - 162, 20, kIdDownload);
+    y += 40;
+    section(L"CONTROLS", R, y);
+    y += 26;
+    st.modern = make(L"BUTTON", L"Modern movement", WS_TABSTOP | BS_AUTOCHECKBOX, R, y, colW, 22, kIdModern);
+    check(st.modern, modern);
+    tip(st.modern, L"Walk where the stick points on the screen, instead of the original tank controls.");
+    y += 30;
+    make(L"BUTTON", L"Buttons and keys\x2026", WS_TABSTOP, R, y, 150, 28, kIdControls);
+    y += 40;
+    section(L"CHEATS", R, y);
+    y += 26;
+    st.health = make(L"BUTTON", L"Infinite health", WS_TABSTOP | BS_AUTOCHECKBOX, R, y, 130, 22, kIdHealth);
+    check(st.health, health);
+    st.ammo = make(L"BUTTON", L"Infinite ammo", WS_TABSTOP | BS_AUTOCHECKBOX, R + 136, y, colW - 136, 22, kIdAmmo);
+    check(st.ammo, ammo);
+    y += 30;
+    st.moreCheats = make(L"BUTTON", L"More cheats\x2026", WS_TABSTOP, R, y, 150, 28, kIdCheats);
     showCheatCount(st.moreCheats);
-    SendMessageW(st.ammo, BM_SETCHECK, ammo ? BST_CHECKED : BST_UNCHECKED, 0);
-    make(L"STATIC", L"The picture keeps its shape: 4:3, or 2:1 in widescreen.", 0, 16, 248 + extra, 488, 18, 0);
-    make(L"BUTTON", L"Build HD cache...", WS_TABSTOP, 16, 282 + extra, 140, 30, kIdBuildCache);
-    make(L"BUTTON", L"Controls...", WS_TABSTOP, 162, 282 + extra, 100, 30, kIdControls);
-    make(L"BUTTON", L"Play", WS_TABSTOP | BS_DEFPUSHBUTTON, 314, 282 + extra, 92, 30, kIdPlay);
-    make(L"BUTTON", L"Quit", WS_TABSTOP, 412, 282 + extra, 92, 30, kIdQuit);
+
+    // footer: the HD cache on the left, Quit and Play on the right
+    const int fy = bodyBottom + (kFooterH - 32) / 2;
+    HWND cacheButton = make(L"BUTTON", L"Build HD cache\x2026", WS_TABSTOP, L, fy, 140, 32, kIdBuildCache);
+    tip(cacheButton, L"Enlarges every movie and background of all four discs ahead of time, for the Best or SeedVR2 "
+                     L"setting (hours to days; it can be stopped and resumed).");
+    make(L"BUTTON", L"Quit", WS_TABSTOP, kClientW - L - 100 - 8 - 120, fy, 100, 32, kIdQuit);
+    HWND play = make(L"BUTTON", L"Play", WS_TABSTOP | BS_DEFPUSHBUTTON, kClientW - L - 120, fy, 120, 32, kIdPlay, theme.section);
+    SetFocus(play);
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&st));
     ShowWindow(hwnd, SW_SHOW);
@@ -388,6 +598,8 @@ bool runLauncher(LaunchSettings& settings) {
         settings.widescreen = SendMessageW(st.widescreen, BM_GETCHECK, 0, 0) == BST_CHECKED;
         settings.smooth = SendMessageW(st.smooth, BM_GETCHECK, 0, 0) == BST_CHECKED;
         WritePrivateProfileStringW(L"launcher", L"smooth", settings.smooth ? L"1" : L"0", ini.c_str());
+        settings.models = SendMessageW(st.models, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        WritePrivateProfileStringW(L"launcher", L"models", settings.models ? L"1" : L"0", ini.c_str());
         WritePrivateProfileStringW(L"launcher", L"widescreen", settings.widescreen ? L"1" : L"0", ini.c_str());
         settings.infiniteHealth = SendMessageW(st.health, BM_GETCHECK, 0, 0) == BST_CHECKED;
         settings.infiniteAmmo = SendMessageW(st.ammo, BM_GETCHECK, 0, 0) == BST_CHECKED;

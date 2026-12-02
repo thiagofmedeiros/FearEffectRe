@@ -204,6 +204,11 @@ struct Machine {
     u32 iStat = 0, iMask = 0;
     bool inException = false;
 
+    // GPU linked lists (DMA channel 2): called when one starts, and for every
+    // packet (its RAM address) before it is sent; a packet for which
+    // gpuPacket returns true is left out of the high-resolution picture.
+    std::function<void(u32 addr)> gpuListStart;
+    std::function<bool(u32 addr)> gpuPacket;
     std::function<void()> onVblank;  // called once per frame, before the interrupt is delivered
     // Save states. A state can only be taken where every guest register is in
     // `cpu` and no host frame holds guest state: at the start of a time slice,

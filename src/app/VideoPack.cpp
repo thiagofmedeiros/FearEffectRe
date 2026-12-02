@@ -268,14 +268,25 @@ bool VideoPack::open(const fs::path& file, std::string& error) {
     const long long fileSize = static_cast<long long>(fs::file_size(path_, ec));
     std::fseek(file_, 0, SEEK_SET);
     long long at = 0;
+    // why the reading stopped: only a last record cut short (a write that
+    // did not finish) may be cut off; anything else is left as it is
+    bool cutShort = false;
     for (;;) {
         unsigned char head[8];
-        if (std::fread(head, 1, 8, file_) != 8 || std::memcmp(head, "FEHV", 4) != 0) break;
+        const size_t got = std::fread(head, 1, 8, file_);
+        if (got != 8 || std::memcmp(head, "FEHV", 4) != 0) {
+            cutShort = got < 8 && fileSize - at < 8;
+            break;
+        }
         uint32_t body;
         std::memcpy(&body, head + 4, 4);
         const long long next = at + 8 + body;
         uint32_t dims[3];
-        if (next > fileSize || body < 12 || std::fread(dims, 4, 3, file_) != 3) break;
+        if (next > fileSize) {
+            cutShort = true;
+            break;
+        }
+        if (body < 12 || std::fread(dims, 4, 3, file_) != 3) break;
         const uint32_t n = dims[2];
         if (12ull + n * 16ull > body) break;
         std::vector<unsigned char> table(static_cast<size_t>(n) * 16);
@@ -305,6 +316,14 @@ bool VideoPack::open(const fs::path& file, std::string& error) {
         at = next;
     }
     end_ = at;
+    if (fileSize != at && !cutShort) {
+        // damaged in the middle (or not read through): never cut off what
+        // follows; the pack is only read, nothing is added to it
+        std::printf("video   %s cannot be read past %lld of %lld bytes: used as it is, read only (nothing is deleted)\n",
+                    path_.filename().string().c_str(), at, fileSize);
+        readOnly_ = true;
+        return true;
+    }
     if (fileSize != at) {  // a cut-short record at the end
         std::fclose(file_);
         fs::resize_file(path_, static_cast<uintmax_t>(at), ec);
@@ -358,6 +377,7 @@ bool VideoPack::append(int width, int height, const std::vector<Frame>& frames) 
     for (const auto& f : frames) rec.insert(rec.end(), f.data.begin(), f.data.end());
 
     std::lock_guard<std::mutex> lock(m_);
+    if (readOnly_) return false;
     if (_fseeki64(file_, 0, SEEK_END) != 0 || std::fwrite(rec.data(), 1, rec.size(), file_) != rec.size() ||
         std::fflush(file_) != 0)
         return false;

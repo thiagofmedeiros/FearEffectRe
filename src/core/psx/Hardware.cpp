@@ -210,11 +210,14 @@ void Machine::runDma(int ch) {
         }
         case 2:  // GPU
             if (((chcr >> 9) & 3) == 2) {
+                ++gpu->listSerial;
+                if (gpuListStart) gpuListStart(addr);
                 for (u32 guard = 0; guard < 0x100000; ++guard) {
                     u32 head;
                     std::memcpy(&head, ram.get() + addr, 4);
                     u32 n = head >> 24;
                     gp0Words += n;
+                    if (n && gpuPacket) gpu->hwSkip = gpuPacket(addr);
                     for (u32 i = 1; i <= n; ++i) {
                         const u32 at = (addr + 4 * i) & 0x1FFFFC;
                         u32 w;
@@ -226,9 +229,11 @@ void Machine::runDma(int ch) {
                             gpu->gp0(w);
                         }
                     }
+                    gpu->hwSkip = false;
                     if (head & 0x800000) break;
                     addr = head & 0x1FFFFC;
                 }
+                gpu->hwSkip = false;
             } else {
                 u32 words = (bcr & 0xFFFF) * ((bcr >> 16) ? (bcr >> 16) : 1);
                 gp0Words += words;

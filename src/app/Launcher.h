@@ -35,6 +35,7 @@ struct LaunchSettings {
     bool modern = false; // screen-relative movement instead of tank controls
     bool widescreen = false;
     bool smooth = false;    // 60 fps: frames drawn in between the game's  // gameplay and movies without the black bands, filling the width
+    bool models = false;    // the Fear Effect Remaster's character models (remaster/data/fe1 next to the program)
     bool infiniteHealth = false, infiniteAmmo = false;  // the game's own cheats
     std::string cheatFile;              // DuckStation cheat file, and the cheats of it to use
     std::vector<std::string> cheats;

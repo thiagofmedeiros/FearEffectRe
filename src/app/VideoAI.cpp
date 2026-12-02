@@ -319,23 +319,37 @@ public:
         std::lock_guard<std::mutex> lock(m_);
         std::fseek(file_, 0, SEEK_SET);
         long long at = 0;
+        const long long fileSize = static_cast<long long>(fs::file_size(path_, ec));
+        bool cutShort = false;  // only a last record cut short may be cut off
         for (;;) {
             unsigned char head[16];
-            if (std::fread(head, 1, 16, file_) != 16) break;
+            if (std::fread(head, 1, 16, file_) != 16) {
+                cutShort = fileSize - at < 16;
+                break;
+            }
             const bool raw = std::memcmp(head, "FEHR", 4) == 0;
             if (!raw && std::memcmp(head, "FEHD", 4) != 0) break;
             uint64_t hash;
             uint32_t size;
             std::memcpy(&hash, head + 4, 8);
             std::memcpy(&size, head + 12, 4);
-            if (_fseeki64(file_, size, SEEK_CUR) != 0) break;
             const long long next = at + 16 + size;
-            if (_ftelli64(file_) != next || next > fs::file_size(path_, ec)) break;
+            if (next > fileSize) {
+                cutShort = true;
+                break;
+            }
+            if (_fseeki64(file_, size, SEEK_CUR) != 0 || _ftelli64(file_) != next) break;
             index_[hash] = {at + 16, size, raw};
             at = next;
         }
         end_ = at;
-        if (fs::file_size(path_, ec) != static_cast<uintmax_t>(at)) {  // a cut-short record at the end
+        if (fileSize != at && !cutShort) {  // damaged in the middle: kept as it is, only read
+            std::printf("video   %s cannot be read past %lld of %lld bytes: used as it is, read only (nothing is deleted)\n",
+                        path_.filename().string().c_str(), at, fileSize);
+            readOnly_ = true;
+            return true;
+        }
+        if (fileSize != at) {  // a cut-short record at the end
             std::fclose(file_);
             fs::resize_file(path_, static_cast<uintmax_t>(at), ec);
             file_ = _wfopen(path_.c_str(), L"a+b");
@@ -388,6 +402,7 @@ public:
         std::lock_guard<std::mutex> lock(m_);
         auto it = index_.find(hash);
         if (it != index_.end() && (it->second.raw || !raw)) return true;
+        if (readOnly_) return false;
         unsigned char head[16];
         std::memcpy(head, raw ? "FEHR" : "FEHD", 4);
         std::memcpy(head + 4, &hash, 8);
@@ -413,6 +428,7 @@ private:
     std::mutex m_;
     std::unordered_map<uint64_t, Entry> index_;
     long long end_ = 0;
+    bool readOnly_ = false;  // damaged: read as far as it goes, never written
 };
 
 // Pictures cached as separate JPEG files by earlier versions (hdcache/xx/*.jpg)
@@ -979,15 +995,30 @@ int buildSeedVR2Cache(const std::vector<std::string>& discs, const fs::path& aiD
             STARTUPINFOW si{};
             si.cb = sizeof si;
             PROCESS_INFORMATION pi{};
+            // SeedVR2 loads its 6.8 GB model again for every chunk; when memory
+            // runs short at that moment it crashes. A failed chunk is tried
+            // again (after a pause, for memory to free up) before giving up.
+            constexpr int kTries = 3;
             DWORD code = 1;
-            if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
-                WaitForSingleObject(pi.hProcess, INFINITE);
-                GetExitCodeProcess(pi.hProcess, &code);
-                CloseHandle(pi.hThread);
-                CloseHandle(pi.hProcess);
+            for (int attempt = 1; attempt <= kTries && code != 0; ++attempt) {
+                if (attempt > 1) {
+                    std::printf("seedvr2 SeedVR2 failed (see %s); trying the chunk again in 30 s (%d of %d)\n",
+                                (work / L"seedvr2.log").string().c_str(), attempt, kTries);
+                    std::fflush(stdout);
+                    Sleep(30000);
+                }
+                code = 1;
+                if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+                    WaitForSingleObject(pi.hProcess, INFINITE);
+                    GetExitCodeProcess(pi.hProcess, &code);
+                    CloseHandle(pi.hThread);
+                    CloseHandle(pi.hProcess);
+                }
             }
             if (code != 0) {
-                std::printf("seedvr2 a chunk failed; its frames are kept in %s\n", work.string().c_str());
+                std::printf("seedvr2 a chunk failed %d times; its frames are kept in %s. Closing other programs (or restarting "
+                            "Windows) frees memory; building again carries on from here.\n",
+                            kTries, work.string().c_str());
                 failed = true;
                 return;
             }
@@ -1033,6 +1064,30 @@ int buildSeedVR2Cache(const std::vector<std::string>& discs, const fs::path& aiD
         if (failed) break;
         std::unique_ptr<fe::DiscImage> disc;
         if (!openDisc(path, disc, "seedvr2")) continue;
+        // A disc marked complete is skipped without reading it, when every
+        // picture the marker lists is still in the cache (a cache cut short
+        // loses some: then the disc is gone through again for the missing ones).
+        {
+            std::ifstream marker(seedvr2Marker(cacheDir, disc->volumeId()));
+            std::string line;
+            size_t listed = 0, missing = 0;
+            std::getline(marker, line);  // the disc image's path
+            while (std::getline(marker, line)) {
+                if (line.size() != 16) continue;
+                ++listed;
+                missing += !video.has(std::strtoull(line.c_str(), nullptr, 16));
+            }
+            if (listed && !missing) {
+                std::printf("seedvr2 disc %s is already complete (%zu pictures in the cache): skipped\n",
+                            disc->volumeId().c_str(), listed);
+                std::fflush(stdout);
+                continue;
+            }
+            if (listed)
+                std::printf("seedvr2 disc %s: %zu of its %zu pictures are missing from the cache: going through it again\n",
+                            disc->volumeId().c_str(), missing, listed);
+        }
+        std::set<uint64_t> discPictures;  // every picture of the disc, for the marker
         forEachVideoFile(*disc, [&](const std::string& file) {
             if (failed) return;
             std::printf("seedvr2 %s %s\n", path.c_str(), file.c_str());
@@ -1044,6 +1099,7 @@ int buildSeedVR2Cache(const std::vector<std::string>& discs, const fs::path& aiD
                 [&](const StrFrame& f) {
                     if (failed) return;
                     const uint64_t h = pictureHash(f.rgb.data(), f.width, f.height);
+                    discPictures.insert(h);
                     if (video.has(h) || queued.count(h)) return;
                     if (!entries.empty() && (f.width != width || f.height != height)) flush();
                     width = f.width;
@@ -1063,9 +1119,15 @@ int buildSeedVR2Cache(const std::vector<std::string>& discs, const fs::path& aiD
                 file);
             flush();
         });
-        if (!failed) {  // every movie and background of this disc is in the cache
-            std::ofstream(seedvr2Marker(cacheDir, disc->volumeId())) << path << "\n";
-            std::printf("seedvr2 disc %s is complete\n", disc->volumeId().c_str());
+        if (!failed) {  // every movie and background of this disc is in the cache: its pictures listed
+            std::ofstream marker(seedvr2Marker(cacheDir, disc->volumeId()));
+            marker << path << "\n";
+            char hex[24];
+            for (const uint64_t h : discPictures) {
+                std::snprintf(hex, sizeof hex, "%016llx\n", static_cast<unsigned long long>(h));
+                marker << hex;
+            }
+            std::printf("seedvr2 disc %s is complete (%zu pictures)\n", disc->volumeId().c_str(), discPictures.size());
         }
     }
     std::printf("seedvr2 %s: %u pictures added, %u taken from seedvr2.pack, in %u chunks, %zu in the SeedVR2 cache\n",

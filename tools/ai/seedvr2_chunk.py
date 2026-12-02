@@ -15,6 +15,7 @@ Exit code 0 when every frame was written.
 """
 import glob
 import os
+import shutil
 import subprocess
 import sys
 
@@ -49,7 +50,11 @@ def main() -> int:
            '--resolution', str(h * 4), '--batch_size', '21', '--uniform_batch_size',
            '--temporal_overlap', '4', '--color_correction', 'lab',
            '--vae_encode_tiled', '--vae_decode_tiled', '--vae_encode_tile_size', '512',
-           '--vae_decode_tile_size', '512', '--dit_offload_device', 'cpu', '--vae_offload_device', 'cpu']
+           '--vae_decode_tile_size', '512', '--dit_offload_device', 'cpu', '--vae_offload_device', 'cpu',
+           # streaming, 84 frames (four batches) at a time with the overlap carried across: a whole
+           # 300-picture chunk at once took 26.5 GB of memory and crashed with less free
+           '--chunk_size', '84']
+    shutil.rmtree(results, ignore_errors=True)  # left over from an attempt that failed
     log = open(os.path.join(chunk, 'seedvr2.log'), 'w', encoding='utf-8')
     if subprocess.run(cmd, cwd=os.path.join(seedvr, 'repo'), env=env, stdout=log, stderr=subprocess.STDOUT).returncode:
         print('seedvr2: SeedVR2 failed, see ' + os.path.join(chunk, 'seedvr2.log'), flush=True)

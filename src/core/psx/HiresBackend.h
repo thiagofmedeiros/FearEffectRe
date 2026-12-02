@@ -5,6 +5,8 @@
 // native pixels; the backend scales them.
 #pragma once
 
+#include <vector>
+
 #include "psx/Machine.h"
 
 namespace fe {
@@ -29,6 +31,30 @@ struct HwState {
     int areaX1 = 0, areaY1 = 0, areaX2 = 1023, areaY2 = 511;  // drawing area (inclusive)
 };
 
+// A remaster character model (app/Models.cpp): a skinned mesh drawn in the
+// geometry engine's view space, projected as the game projects.
+struct HwMeshDraw {
+    static constexpr int kMaxBones = 20;
+    const void* mesh = nullptr;  // the backend's own mesh (made by it)
+    u32 actor = 0;               // which actor: the frames in between blend its pose with the one before
+    int nbones = 0;
+    float bones[kMaxBones * 12]{};  // per part: 3x4 row-major, model space -> view space
+    std::vector<u32> colors;        // the game's lit colour per original face (0x00BBGGRR)
+    float h = 0, ofx = 0, ofy = 0;  // projection plane distance and screen offset (GTE H, OFX, OFY)
+    // its soft shadow, drawn first: the floor (point, unit normal up), the
+    // light's direction, the fade height, blur radius (native pixels) and darkness
+    // the camera of the background picture it was drawn over (a moving camera
+    // with a known track): the frames in between take the pose before into
+    // this camera before blending
+    bool hasCam = false;
+    float camV[9]{}, camE[3]{};
+    bool shadow = false;
+    float plane[6]{}, light[3]{}, fade = 1, blur = 0, strength = 0;
+    // set by the Gpu
+    int areaX1 = 0, areaY1 = 0, areaX2 = 0, areaY2 = 0, offX = 0, offY = 0;
+    u64 pass = 0;  // the depth buffer is shared by the meshes of one pass
+};
+
 class HiresBackend {
 public:
     virtual ~HiresBackend() = default;
@@ -49,6 +75,7 @@ public:
     virtual void snapshot(int x1, int y1, int x2, int y2) = 0;
     virtual void beginBetween(int x1, int y1, int x2, int y2) = 0;
     virtual void endBetween() = 0;
+    virtual void mesh(const HwMeshDraw&) {}
 };
 
 }  // namespace fe

@@ -840,6 +840,38 @@ void Gpu::triangle(Vertex a, Vertex b, Vertex c, bool textured, bool gouraud, bo
     }
 }
 
+bool Gpu::snapshotPass() {
+    Pass& pass = current();
+    if (pass.snapped) return true;
+    const int S = scale, x1 = std::max(pass.x1, 0), y1 = std::max(pass.y1, 0);
+    const int x2 = std::min(pass.x2, 1023), y2 = std::min(pass.y2, 511);
+    if (x2 < x1 || y2 < y1 || !snapshotTo || snapshotTo->scale != S) return false;
+    // into the other Gpu's picture, at the same place: the two
+    // buffers the game alternates between do not overlap there
+    if (beforeSnapshot) beforeSnapshot(pass.y1);  // it may still be drawing an in-between frame there
+    if (hw) hw->snapshot(x1, y1, x2, y2);  // on the graphics card
+    else copyHiresTo(*snapshotTo, x1, y1, x2, y2);
+    pass.serial = ++passSerial;
+    snapshotHeld[pass.y1 & 511] = pass.serial;
+    pass.regs = saveRegs();
+    pass.snapped = true;
+    return true;
+}
+
+void Gpu::drawMesh(std::shared_ptr<HwMeshDraw> d) {
+    if (!hw) return;
+    d->areaX1 = areaX1;
+    d->areaY1 = areaY1;
+    d->areaX2 = areaX2;
+    d->areaY2 = areaY2;
+    d->offX = offX;
+    d->offY = offY;
+    d->pass = listSerial;
+    if (recordPasses && !passes.empty() && !passes.back()->done && scale > 1 && snapshotPass())
+        current().meshes.push_back({current().words.size(), d});
+    hw->mesh(*d);
+}
+
 void Gpu::polygon() {
     u32 op = cmd[0] >> 24;
     bool gouraud = op & 0x10, quad = op & 0x08, textured = op & 0x04, semi = op & 0x02, raw = op & 0x01;
@@ -913,26 +945,11 @@ void Gpu::polygon() {
     if (recordPasses && !passes.empty() && !passes.back()->snapped && !passes.back()->done && scale > 1) {
         bool is3d = false;
         for (int k = 0; k < n; ++k) is3d = is3d || fromGte[k];
-        if (is3d) {
-            Pass& pass = current();
-            const int S = scale, x1 = std::max(pass.x1, 0), y1 = std::max(pass.y1, 0);
-            const int x2 = std::min(pass.x2, 1023), y2 = std::min(pass.y2, 511);
-            if (x2 >= x1 && y2 >= y1 && snapshotTo && snapshotTo->scale == S) {
-                // into the other Gpu's picture, at the same place: the two
-                // buffers the game alternates between do not overlap there
-                if (beforeSnapshot) beforeSnapshot(pass.y1);  // it may still be drawing an in-between frame there
-                if (hw) hw->snapshot(x1, y1, x2, y2);  // on the graphics card
-                else copyHiresTo(*snapshotTo, x1, y1, x2, y2);
-                pass.serial = ++passSerial;
-                snapshotHeld[pass.y1 & 511] = pass.serial;
-                pass.regs = saveRegs();
-                pass.snapped = true;
-                // this command's words came before the snapshot: they start the record
-                for (size_t i = 0; i < cmd.size(); ++i)
-                    recordWord(cmd[i], i < cmdPrecise.size() ? cmdPrecise[i][0] : kNan, i < cmdPrecise.size() ? cmdPrecise[i][1] : kNan,
-                               i < cmdPrecise.size() ? cmdPrecise[i][2] : 0);
-            }
-        }
+        // this command's words came before the snapshot: they start the record
+        if (is3d && snapshotPass() && !hwSkip)
+            for (size_t i = 0; i < cmd.size(); ++i)
+                recordWord(cmd[i], i < cmdPrecise.size() ? cmdPrecise[i][0] : kNan, i < cmdPrecise.size() ? cmdPrecise[i][1] : kNan,
+                           i < cmdPrecise.size() ? cmdPrecise[i][2] : 0);
     }
     if (!ghost) {
         triangle(v[0], v[1], v[2], textured, gouraud, semi, raw);
@@ -945,8 +962,10 @@ void Gpu::polygon() {
         dirtyRows(std::max(y1, areaY1), std::min(y2, areaY2));
     }
     if (hw) {
-        toBackend(v[0], v[1], v[2], textured, semi, raw);
-        if (quad) toBackend(v[1], v[2], v[3], textured, semi, raw);
+        if (!hwSkip) {
+            toBackend(v[0], v[1], v[2], textured, semi, raw);
+            if (quad) toBackend(v[1], v[2], v[3], textured, semi, raw);
+        }
     } else if (scale > 1) {
         triangleHi(v[0], v[1], v[2], textured, gouraud, semi, raw);
         if (quad) triangleHi(v[1], v[2], v[3], textured, gouraud, semi, raw);
@@ -1100,7 +1119,7 @@ int Gpu::commandLength(u32 word) const {
 }
 
 void Gpu::gp0(u32 word) {
-    if (recordPasses && !passes.empty() && passes.back()->snapped && !passes.back()->done)
+    if (recordPasses && !hwSkip && !passes.empty() && passes.back()->snapped && !passes.back()->done)
         recordWord(word, pendingPrecise ? pendingX : kNan, pendingY, pendingZ);
     if (loading) {
         for (int k = 0; k < 2; ++k) {
@@ -1116,6 +1135,7 @@ void Gpu::gp0(u32 word) {
                 if (++tcy == th) {
                     loading = false;
                     videoUploaded(tx, ty, tw, th);
+                    if (onUpload) onUpload(tx, ty, tw, th);
                     if (hw) {
                         dirtyRows(ty, ty + th - 1);
                         if (ty + th > 512) dirtyRows(0, (ty + th - 1) & 511);

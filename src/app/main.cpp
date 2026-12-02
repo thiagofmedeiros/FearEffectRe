@@ -23,6 +23,8 @@
 #include "SmoothFrames.h"
 #if FE_HAVE_WINDOW
 #include "GlRenderer.h"
+#include "Models.h"
+#include "RemasterPack.h"
 #endif
 #include "InputLog.h"
 #include "ModernControls.h"
@@ -294,6 +296,10 @@ int main(int argc, char** argv) {
     int scale = 0;    // internal resolution multiplier; 0 = chosen from the output height
     bool modern = false;  // screen-relative movement instead of tank controls
     bool widescreen = false;  // letterboxed picture without its black bands
+    std::string installPack;       // --install-remaster: the asset pack to install from
+    bool installPause = false;     // wait for Enter at the end (run from the launcher, in its own console)
+    bool remasterModels = false;   // the Fear Effect Remaster's character models
+    std::string modelsDir;         // its game folder (data\fe1); empty: looked for
     bool infiniteHealth = false, infiniteAmmo = false;
 #if FE_HAVE_WINDOW
     app::VideoMode videoMode = app::VideoMode::Original;
@@ -314,6 +320,7 @@ int main(int argc, char** argv) {
         videoMode = static_cast<app::VideoMode>(launch.video);
         modern = launch.modern;
         widescreen = launch.widescreen;
+        remasterModels = launch.models;
         launchSmooth = launch.smooth;
         infiniteHealth = launch.infiniteHealth;
         infiniteAmmo = launch.infiniteAmmo;
@@ -394,6 +401,8 @@ int main(int argc, char** argv) {
         else if (a == "--build-hd-cache") buildHdCache = true;
         else if (a == "--build-seedvr2-cache") buildSeedvr2 = true;
         else if (a == "--check-hd-cache") checkHdCache = true;
+        else if (a == "--install-remaster" && i + 1 < argc) installPack = argv[++i];
+        else if (a == "--pause") installPause = true;
         else if (a == "--convert-hd-cache") convertCache = true;
         else if (a == "--export-video" && i + 2 < argc) {
             exportVideo = argv[++i];
@@ -420,6 +429,8 @@ int main(int argc, char** argv) {
         else if (a == "--software-renderer") softwareRenderer = true;
         else if (a == "--gl-test") glTest = true;
         else if (a == "--widescreen") widescreen = true;
+        else if (a == "--models") remasterModels = true;
+        else if (a == "--models-dir" && i + 1 < argc) remasterModels = true, modelsDir = argv[++i];
         else if (a == "--infinite-health") infiniteHealth = true;
         else if (a == "--infinite-ammo") infiniteAmmo = true;
         else return usage();
@@ -450,6 +461,16 @@ int main(int argc, char** argv) {
         const auto dir = std::filesystem::path(exePath).parent_path();
         return app::convertHdCache(dir / "ai", dir / "hdcache");
     }
+    if (!installPack.empty()) {
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        const int r = app::installRemasterPack(installPack, std::filesystem::path(exePath).parent_path() / "remaster");
+        if (installPause) {
+            std::printf("\nPress Enter to close.");
+            std::getchar();
+        }
+        return r;
+    }
     if (checkHdCache) {
         wchar_t exePath[MAX_PATH];
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -466,8 +487,14 @@ int main(int argc, char** argv) {
         wchar_t exePath[MAX_PATH];
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
         std::filesystem::path exeDir = std::filesystem::path(exePath).parent_path();
-        if (buildSeedvr2) return app::buildSeedVR2Cache(discs, exeDir / "ai", exeDir / "hdcache");
-        return app::buildHdCache(discs, exeDir / "ai", exeDir / "hdcache");
+        const int r = buildSeedvr2 ? app::buildSeedVR2Cache(discs, exeDir / "ai", exeDir / "hdcache")
+                                   : app::buildHdCache(discs, exeDir / "ai", exeDir / "hdcache");
+        if (installPause) {  // started from the launcher, in a window of its own: keep it open to be read
+            std::printf("\n%s. Press Enter to close.", r ? "Stopped with an error (see above)" : "Finished");
+            std::fflush(stdout);
+            std::getchar();
+        }
+        return r;
     }
 #endif
 
@@ -1056,6 +1083,50 @@ int main(int argc, char** argv) {
         m.nativeEnabled = !interpreterOnly;
         app::GameFixStats fixStats;
         for (const auto& line : app::installGameFixes(m, gameFixes, fixStats)) std::printf("fix     %s\n", line.c_str());
+#if FE_HAVE_WINDOW
+        // the Fear Effect Remaster's character models, in place of the game's own
+        std::unique_ptr<app::Models> models;
+        {
+            // the asset pack's game folder: its models replace the game's
+            std::filesystem::path found;
+            if (!modelsDir.empty()) {
+                found = modelsDir;
+            } else {
+                // remaster\data\fe1 next to the program, in a folder above it, or in the current folder
+                wchar_t self[MAX_PATH];
+                GetModuleFileNameW(nullptr, self, MAX_PATH);
+                std::vector<std::filesystem::path> tries;
+                for (auto d = std::filesystem::path(self).parent_path(); !d.empty(); d = d.parent_path()) {
+                    tries.push_back(d);
+                    if (d == d.root_path()) break;
+                }
+                tries.push_back(std::filesystem::current_path());
+                for (const auto& d : tries) {
+                    for (const char* sub : {"remaster/data/fe1", "data/fe1"})
+                        if (std::filesystem::exists(d / sub / "models" / "swap.txt")) {
+                            found = d / sub;
+                            break;
+                        }
+                    if (!found.empty()) break;
+                }
+            }
+            if (!remasterModels) {
+            } else if (!gl) {
+                std::printf("models  off: they are drawn on the graphics card (OpenGL, a scale above 1)\n");
+            } else if (found.empty() || !std::filesystem::exists(found / "models" / "swap.txt")) {
+                std::printf("models  off: no remaster\\data\\fe1\\models\\swap.txt (extract the Fear Effect Remaster asset pack there)\n");
+            } else {
+                models = std::make_unique<app::Models>(m, *gl, found.string());
+                if (models->ok()) {
+                    models->install();
+                    std::printf("models  %d remodels from %s\n", models->remodels(), found.string().c_str());
+                } else {
+                    std::printf("models  off: %s\n", models->error().c_str());
+                    models.reset();
+                }
+            }
+        }
+#endif
         m.cycleLimit = frames ? static_cast<fe::u64>(frames) * fe::kCyclesPerFrame : ~0ull;
         std::printf("cpu     %s, entry %08x, sp %08x\n", mode, m.cpu.pc, m.cpu.r[29]);
         std::printf("render  %dx internal resolution\n", m.gpu->scale);

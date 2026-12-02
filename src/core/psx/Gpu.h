@@ -79,10 +79,13 @@ struct Gpu {
         Regs regs{};
         std::vector<u32> words;                 // commands from the snapshot on
         std::vector<std::array<float, 3>> precise;  // per word: precise position and depth, or NaN
+        // remaster models drawn in this picture: before which word, and how
+        std::vector<std::pair<size_t, std::shared_ptr<const HwMeshDraw>>> meshes;
     };
     bool recordPasses = false;
     Gpu* snapshotTo = nullptr;                  // the Gpu that draws the in-between frames
     std::function<void(int)> beforeSnapshot;    // called before a snapshot (of the area at this top line) is written into it
+    std::function<void(int x, int y, int w, int h)> onUpload;  // a picture was written into video memory by the CPU
     u64 passSerial = 0;
     // which snapshot the second Gpu's picture holds, per drawing area (by its top line); main thread only
     std::unordered_map<int, u64> snapshotHeld;
@@ -106,6 +109,15 @@ struct Gpu {
     // Otherwise those positions only tell which polygons are 3D.
     bool renderPrecise = false;
     const Gpu* videoFrom = nullptr;  // where it reads the enlarged movie pictures (the main Gpu's)
+    // ---- remaster character models (app/Models.cpp) ---------------------
+    // While set, the polygons received are drawn into video memory only, not
+    // into the high-resolution picture (a remaster mesh stands in for them).
+    bool hwSkip = false;
+    // Which linked list (DMA) is being drawn: the models' depth buffer is cleared once per list.
+    u64 listSerial = 0;
+    // Draws a skinned mesh into the high-resolution picture here, in the
+    // drawing area as it is now; kept with the picture for the frames in between.
+    void drawMesh(std::shared_ptr<HwMeshDraw> d);
     void gp1(u32 word);
     u32 read();
     u32 status(const Machine& m) const;
@@ -143,6 +155,7 @@ private:
     const std::vector<u8>& videoStates() const { return videoFrom ? videoFrom->videoState : videoState; }
     const std::vector<u16>& videoPixels() const { return videoFrom ? videoFrom->video : video; }
     void startPass();
+    bool snapshotPass();  // the current pass's snapshot (taken now if it was not); false when there can be none
     // Copies a native rectangle of the high-resolution picture to the same
     // place in another Gpu's, on the worker threads.
     void copyHiresTo(Gpu& to, int x1, int y1, int x2, int y2) const;

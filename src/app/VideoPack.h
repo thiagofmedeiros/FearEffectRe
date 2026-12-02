@@ -90,6 +90,7 @@ private:
     std::vector<Chunk> chunks_;
     std::unordered_map<uint64_t, Where> index_;
     long long end_ = 0;
+    bool readOnly_ = false;  // damaged: read as far as it goes, never written
     Slot slots_[2];
     uint64_t clock_ = 0;
 

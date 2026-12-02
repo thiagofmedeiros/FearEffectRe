@@ -36,6 +36,23 @@ public:
     void snapshot(int x1, int y1, int x2, int y2) override;
     void beginBetween(int x1, int y1, int x2, int y2) override;
     void endBetween() override;
+    void mesh(const fe::HwMeshDraw& d) override;
+
+    // ---- remaster character models (Models.cpp) ----
+    struct ModelStyle {
+        float shade = 0.62f;                                            // cel band darkness (< 0: smooth shading, ambient)
+        float outlinePx = 0.3f, outlineDepth = 8, outlineWorld = 1.5f;  // ink outline: width, push back, cap in model units
+        float inkSil = 1.6f, inkInner = 0.8f, inkMin = 1.5f;            // silhouette / inner line widths, minimum (8x pixels)
+        float sheen = 0.16f;
+        bool light = true, normals = true, sheenOn = true, ink = true;
+        int aa = 4;            // multisample anti-aliasing samples (0 or 1: none)
+        bool shadows = true;   // soft shadows in place of the game's blobs
+    };
+    void setModelStyle(const ModelStyle& s);
+    // A mesh from a .hm file's bytes; look*: the per-vertex light blend and
+    // smoothed normals (lookVerts x 4, x 4, x 3), or null. Null when it is not a valid file.
+    const void* createMesh(const std::uint8_t* data, size_t size, const std::uint16_t* lookFaces, const std::uint8_t* lookWeights,
+                           const float* lookNormals, std::uint32_t lookVerts, std::string& err);
 
     // Draws everything still batched.
     void flush();
