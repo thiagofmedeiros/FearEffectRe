@@ -1,0 +1,131 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Fear Effect Re",
+  "repo": "thiagofmedeiros/FearEffectRe",
+  "inputs": [
+    {
+      "id": "disc1", "label": "Disc 1", "role": "disc",
+      "help": "Your disc image (.cue with its .bin, or .iso) of the USA PlayStation release, serial SLUS-00920.",
+      "formats": [{ "type": "file", "extensions": ["cue", "iso"] }],
+      "check": { "ids": ["SLUS-00920"] },
+      "dumps": [{ "name": "Fear Effect (USA) (Disc 1).bin", "size": 487435536, "crc32": "0044D5F7" }]
+    },
+    {
+      "id": "disc2", "label": "Disc 2", "role": "disc",
+      "help": "Serial SLUS-01056.",
+      "formats": [{ "type": "file", "extensions": ["cue", "iso"] }],
+      "check": { "ids": ["SLUS-01056"] },
+      "dumps": [{ "name": "Fear Effect (USA) (Disc 2).bin", "size": 505757616, "crc32": "CB8E774F" }]
+    },
+    {
+      "id": "disc3", "label": "Disc 3", "role": "disc",
+      "help": "Serial SLUS-01057.",
+      "formats": [{ "type": "file", "extensions": ["cue", "iso"] }],
+      "check": { "ids": ["SLUS-01057"] },
+      "dumps": [{ "name": "Fear Effect (USA) (Disc 3).bin", "size": 451666320, "crc32": "FD0F561B" }]
+    },
+    {
+      "id": "disc4", "label": "Disc 4", "role": "disc",
+      "help": "Serial SLUS-01058.",
+      "formats": [{ "type": "file", "extensions": ["cue", "iso"] }],
+      "check": { "ids": ["SLUS-01058"] },
+      "dumps": [{ "name": "Fear Effect (USA) (Disc 4).bin", "size": 509955936, "crc32": "9853995E" }]
+    }
+  ],
+  "start": {
+    "program": ["FearEffectRe.exe"],
+    "args": [
+      "{input:disc1}",
+      "--disc2", "{input:disc2}",
+      "--disc3", "{input:disc3}",
+      "--disc4", "{input:disc4}",
+      "--saves", "{data}/saves",
+      "--states", "{data}/states"
+    ]
+  },
+  "folders": {
+    "saves": [{ "path": "{data}/saves" }]
+  },
+  "saves": ["{data}/saves", "{data}/states"],
+  "groups": [{ "id": "Picture" }, { "id": "Game" }, { "id": "Cheats", "advanced": true }],
+  "settings": [
+    {
+      "id": "resolution", "label": "Resolution", "in": "args", "group": "Picture",
+      "choices": [
+        { "label": "720p", "args": ["--resolution", "720p"] },
+        { "label": "1080p", "args": ["--resolution", "1080p"] },
+        { "label": "1440p", "args": ["--resolution", "1440p"] },
+        { "label": "4K", "args": ["--resolution", "4k"] }
+      ]
+    },
+    {
+      "id": "fullscreen", "label": "Fullscreen", "in": "args", "group": "Picture",
+      "choices": [
+        { "label": "On", "args": ["--fullscreen"] },
+        { "label": "Off", "args": [] }
+      ]
+    },
+    {
+      "id": "widescreen", "label": "Widescreen", "in": "args", "group": "Picture",
+      "help": "16:9 picture in play.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--widescreen"] }
+      ]
+    },
+    {
+      "id": "smooth", "label": "60 fps", "in": "args", "group": "Picture",
+      "help": "A frame drawn in between each two of the game's.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--smooth"] }
+      ]
+    },
+    {
+      "id": "video", "label": "Movies", "in": "args", "group": "Picture",
+      "help": "How the movies are enhanced. Best and SeedVR2 need the AI movies prepared first (from the game's own launcher).",
+      "choices": [
+        { "label": "Original", "args": ["--video", "original"] },
+        { "label": "Fast", "args": ["--video", "fast"] },
+        { "label": "Best", "args": ["--video", "best"] },
+        { "label": "SeedVR2", "args": ["--video", "seedvr2"] }
+      ]
+    },
+    {
+      "id": "models", "label": "Remastered characters", "in": "args", "group": "Picture",
+      "help": "Needs the Fear Effect Remaster asset pack installed from the game's own launcher.",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--models"] }
+      ]
+    },
+    {
+      "id": "modern", "label": "Modern controls", "in": "args", "group": "Game",
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--modern"] }
+      ]
+    },
+    {
+      "id": "health", "label": "Infinite health", "in": "args", "group": "Cheats", "advanced": true,
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--infinite-health"] }
+      ]
+    },
+    {
+      "id": "ammo", "label": "Infinite ammo", "in": "args", "group": "Cheats", "advanced": true,
+      "choices": [
+        { "label": "Off", "args": [] },
+        { "label": "On", "args": ["--infinite-ammo"] }
+      ]
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves", "help": "The memory card folder.", "open": "saves" }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

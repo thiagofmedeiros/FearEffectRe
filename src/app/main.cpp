@@ -112,7 +112,12 @@ bool writePng(const std::string& path, const std::vector<fe::u8>& rgb, int w, in
 }
 
 // Path of another disc of the set: "... (Disc 1).cue" -> "... (Disc N).cue".
+// --disc2/--disc3/--disc4: the other discs' paths given outright (RecompLauncher
+// passes each disc it was given); otherwise found next to disc 1 by name.
+std::string gDiscOverride[5];
+
 std::string discPathFor(const std::string& path, int number) {
+    if (number >= 2 && number <= 4 && !gDiscOverride[number].empty()) return gDiscOverride[number];
     size_t at = path.rfind("Disc ");
     if (at == std::string::npos || at + 5 >= path.size()) return {};
     std::string other = path;
@@ -419,6 +424,8 @@ int main(int argc, char** argv) {
         else if (a == "--cheat" && i + 1 < argc) cheatNames.push_back(argv[++i]);
         else if (a == "--cd-speed" && i + 1 < argc) cdSpeed = std::clamp(std::atoi(argv[++i]), 1, 8);
         else if (a == "--volume" && i + 1 < argc) volume = std::clamp(std::atoi(argv[++i]), 0, 100);
+        else if (a.size() == 7 && a.rfind("--disc", 0) == 0 && a[6] >= '2' && a[6] <= '4' && i + 1 < argc)
+            gDiscOverride[a[6] - '0'] = argv[++i];
         else if (a == "--mute") mute = true;
         else if (a == "--audio-latency" && i + 1 < argc) audioLatency = std::clamp(std::atoi(argv[++i]), 40, 340);
         else if (a == "--modern") modern = true;

@@ -295,6 +295,16 @@ latency=100
 - `latency`: how much sound is prepared ahead, in milliseconds (40–340). Lower reacts faster;
   higher is safer on a busy PC.
 
+### RecompLauncher
+
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
+The game can also be installed and started from [RecompLauncher](https://recomplauncher.com).
+`recomplauncher.json` (shipped next to `FearEffectRe.exe` in each release) tells it which four
+discs to ask for and the options to show. Started from there, the memory card and quick saves
+are kept in the launcher's data folder for the game. The remaster asset pack and the AI movies
+are still set up from the game's own launcher.
+
 ### Command line
 
 The game can be started without the launcher, for shortcuts or scripts:
@@ -316,6 +326,7 @@ FearEffectRe "D:/Games/Fear Effect (USA) (Disc 1).cue" --resolution 1080p --full
 | `--cheats file.cht`, `--cheat "Name"` | Cheats from a DuckStation cheat file (all, or only those named) |
 | `--cd-speed N` | Load faster (2 to 8 times); movies and music still play at normal speed |
 | `--volume 0-100`, `--mute`, `--audio-latency MS` | Sound |
+| `--disc2 FILE`, `--disc3 FILE`, `--disc4 FILE` | The other discs, when they are not next to disc 1 with the usual names |
 | `--saves <folder>`, `--saves none` | Memory card folder, or no memory card |
 | `--states <folder>`, `--load-state FILE` | Quick-save folder; start from a quick save |
 | `--build-hd-cache`, `--build-seedvr2-cache` | Prepare the AI movies (as the launcher button) |
