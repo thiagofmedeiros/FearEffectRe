@@ -502,17 +502,46 @@ int main(int argc, char** argv) {
 #if FE_HAVE_WINDOW
     if (!exportVideo.empty()) {
         fe::DiscImage disc(discPath);
+        bool found = false;
+        for (const auto& f : disc.files()) found |= f.form2 && !f.directory && f.path == exportVideo;
+        if (!found) {
+            std::printf("export  no movie %s on the disc; its movies are:\n", exportVideo.c_str());
+            for (const auto& f : disc.files())
+                if (f.form2 && !f.directory) std::printf("  %s\n", f.path.c_str());
+            return 1;
+        }
         std::filesystem::create_directories(exportDir);
+        // with --video fast/best/seedvr2: the frames as that mode enlarges them (4x)
+        std::shared_ptr<fe::VideoUpscaler> up;
+        if (videoMode != app::VideoMode::Original) {
+            wchar_t exePath[MAX_PATH];
+            GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+            const auto exeDir = std::filesystem::path(exePath).parent_path();
+            std::string error;
+            up = app::createAiUpscaler(videoMode, exeDir / "ai", exeDir / "hdcache", error);
+            if (!up) {
+                std::fprintf(stderr, "error: %s\n", error.c_str());
+                return 1;
+            }
+        }
+        std::vector<fe::u8> big;
         int n = 0;
         int failed = app::forEachStrFrame(
             disc,
             [&](const app::StrFrame& f) {
                 char name[32];
                 std::snprintf(name, sizeof name, "/%05d.ppm", n++);
+                const fe::u8* rgb = f.rgb.data();
+                int w = f.width, h = f.height;
+                if (up && up->upscale(rgb, w, h, big)) {
+                    rgb = big.data();
+                    w *= fe::VideoUpscaler::kFactor;
+                    h *= fe::VideoUpscaler::kFactor;
+                }
                 FILE* out = std::fopen((exportDir + name).c_str(), "wb");
                 if (!out) return;
-                std::fprintf(out, "P6\n%d %d\n255\n", f.width, f.height);
-                std::fwrite(f.rgb.data(), 1, f.rgb.size(), out);
+                std::fprintf(out, "P6\n%d %d\n255\n", w, h);
+                std::fwrite(rgb, 1, static_cast<size_t>(w) * h * 3, out);
                 std::fclose(out);
             },
             [](std::uint64_t, std::uint64_t) {}, exportVideo);
