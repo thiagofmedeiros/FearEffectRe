@@ -58,7 +58,7 @@ std::vector<Display> listDisplays() {
 
 namespace {
 
-enum : int { kIdPath = 101, kIdBrowse, kIdResolution, kIdFullscreen, kIdPlay, kIdQuit, kIdDisplay, kIdVideo, kIdBuildCache, kIdModern, kIdWidescreen, kIdHealth, kIdAmmo, kIdControls, kIdCheats, kIdSmooth, kIdModels, kIdInstallPack, kIdDownload };
+enum : int { kIdPath = 101, kIdBrowse, kIdResolution, kIdFullscreen, kIdPlay, kIdQuit, kIdDisplay, kIdVideo, kIdBuildCache, kIdModern, kIdWidescreen, kIdHealth, kIdAmmo, kIdControls, kIdCheats, kIdSmooth, kIdModels, kIdInstallPack, kIdDownload, kIdDownloadCache };
 
 // where the Fear Effect Remaster project offers its asset pack (the remastered characters)
 const wchar_t* const kRemasterDownloads = L"https://feremaster.us/downloads";
@@ -176,7 +176,9 @@ bool offerSeedvr2Install(HWND hwnd) {
         return false;
     }
     if (MessageBoxW(hwnd,
-                    L"SeedVR2 is not installed yet. Installing it will:\n\n"
+                    L"SeedVR2 gives the best-quality movies. To play them, you don't need to install it: "
+                    L"press Cancel, then Download HD movies, which gets them ready-made (4.1 GB, any graphics card).\n\n"
+                    L"Installing SeedVR2 is only needed to build the movies yourself. It will:\n\n"
                     L"- download about 12 GB: a portable Python 3.12, PyTorch for NVIDIA graphics cards (CUDA), "
                     L"the SeedVR2 code from GitHub and the SeedVR2 3B model from Hugging Face;\n"
                     L"- put everything in the ai\\seedvr2 folder next to the game (about 16 GB on disk). "
@@ -255,7 +257,8 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     // choosing SeedVR2 the first time: offer to install it (playing works without it,
                     // from the x4plus pictures, but its cache can only be built once it is installed)
                     if (HIWORD(wp) == CBN_SELCHANGE && SendMessageW(st->video, CB_GETCURSEL, 0, 0) == 3 &&
-                        !seedvr2Installed())
+                        !seedvr2Installed() &&
+                        !std::filesystem::exists(exeDir() / L"hdcache" / L"seedvr2.vpack"))
                         offerSeedvr2Install(hwnd);
                     return 0;
                 case kIdBrowse: {
@@ -312,6 +315,38 @@ LRESULT CALLBACK proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     GetModuleFileNameW(nullptr, exe, MAX_PATH);
                     std::wstring cmd = L"\"" + std::wstring(exe) + L"\" \"" + disc + L"\" " +
                                        (seedvr ? L"--build-seedvr2-cache --pause" : L"--build-hd-cache --pause");
+                    STARTUPINFOW si{};
+                    si.cb = sizeof si;
+                    PROCESS_INFORMATION pi{};
+                    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE, nullptr,
+                                       nullptr, &si, &pi)) {
+                        CloseHandle(pi.hThread);
+                        CloseHandle(pi.hProcess);
+                    }
+                    return 0;
+                }
+                case kIdDownloadCache: {
+                    // the prepared movies for the Video choice, ready-made (high or SeedVR2)
+                    const bool seedvr = SendMessageW(st->video, CB_GETCURSEL, 0, 0) == 3;
+                    wchar_t exe[MAX_PATH];
+                    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+                    const auto target = std::filesystem::path(exe).parent_path() / L"hdcache" /
+                                        (seedvr ? L"seedvr2.vpack" : L"hdcache.vpack");
+                    std::error_code ec;
+                    const bool have = std::filesystem::exists(target, ec);
+                    std::wstring text =
+                        seedvr ? L"This downloads the movies already enlarged with SeedVR2, the best quality (hdcache/seedvr2.vpack, "
+                                 L"about 4 GB), instead of building them, which takes days. They play on any graphics card."
+                               : L"This downloads the movies already enlarged with the high AI model (hdcache/hdcache.vpack, "
+                                 L"about 1.2 GB), instead of building them, which takes hours.\n\nFor the SeedVR2 movies, "
+                                 L"choose \"SeedVR2 - best quality\" for Video first.";
+                    if (have) text += L"\n\nThe file is already there and will be replaced.";
+                    text += L"\n\nDownload now?";
+                    if (MessageBoxW(hwnd, text.c_str(), seedvr ? L"Download SeedVR2 movies" : L"Download HD movies",
+                                    MB_OKCANCEL | MB_ICONINFORMATION) != IDOK)
+                        return 0;
+                    std::wstring cmd = L"\"" + std::wstring(exe) + L"\" - --download-hd-cache " +
+                                       (seedvr ? L"seedvr2" : L"best") + L" --pause";
                     STARTUPINFOW si{};
                     si.cb = sizeof si;
                     PROCESS_INFORMATION pi{};
@@ -505,12 +540,13 @@ bool runLauncher(LaunchSettings& settings) {
     y += 26;
     make(L"STATIC", L"Movies", SS_CENTERIMAGE, L, y, 76, 26, 0);
     st.video = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, L + 80, y, colW - 80, 200, kIdVideo);
-    for (const wchar_t* label : {L"Original", L"AI upscale \x2013 fast", L"AI upscale \x2013 best", L"AI upscale \x2013 SeedVR2"})
+    for (const wchar_t* label : {L"Original", L"AI upscale \x2013 fast", L"AI upscale \x2013 high", L"SeedVR2 \x2013 best quality"})
         SendMessageW(st.video, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
     SendMessageW(st.video, CB_SETCURSEL, static_cast<WPARAM>(vid), 0);
     tip(st.video, L"How movies and backgrounds are enlarged.\n\nOriginal: as they are.\nFast: live on the graphics card.\n"
-                  L"Best: a large AI model, cached (slow the first time; Build HD cache does it ahead).\n"
-                  L"SeedVR2: the steadiest movies, from its own cache only (build it first).");
+                  L"High: a large AI model, cached (slow the first time; Build HD cache does it ahead).\n"
+                  L"SeedVR2: the best quality, the steadiest and cleanest movies. From its own cache only: download it "
+                  L"(Download HD movies) or build it first.");
     y += 34;
     st.widescreen = make(L"BUTTON", L"Widescreen", WS_TABSTOP | BS_AUTOCHECKBOX, L, y, colW, 22, kIdWidescreen);
     check(st.widescreen, wide);
@@ -553,8 +589,11 @@ bool runLauncher(LaunchSettings& settings) {
     // footer: the HD cache on the left, Quit and Play on the right
     const int fy = bodyBottom + (kFooterH - 32) / 2;
     HWND cacheButton = make(L"BUTTON", L"Build HD cache\x2026", WS_TABSTOP, L, fy, 140, 32, kIdBuildCache);
-    tip(cacheButton, L"Enlarges every movie and background of all four discs ahead of time, for the Best or SeedVR2 "
+    tip(cacheButton, L"Enlarges every movie and background of all four discs ahead of time, for the High or SeedVR2 "
                      L"setting (hours to days; it can be stopped and resumed).");
+    HWND downloadButton = make(L"BUTTON", L"Download HD movies\x2026", WS_TABSTOP, L + 148, fy, 170, 32, kIdDownloadCache);
+    tip(downloadButton, L"Downloads the movies already enlarged for the High setting, or for SeedVR2 when it is chosen, "
+                        L"instead of building them.");
     make(L"BUTTON", L"Quit", WS_TABSTOP, kClientW - L - 100 - 8 - 120, fy, 100, 32, kIdQuit);
     HWND play = make(L"BUTTON", L"Play", WS_TABSTOP | BS_DEFPUSHBUTTON, kClientW - L - 120, fy, 120, 32, kIdPlay, theme.section);
     SetFocus(play);

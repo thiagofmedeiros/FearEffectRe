@@ -112,6 +112,61 @@ bool writePng(const std::string& path, const std::vector<fe::u8>& rgb, int w, in
 }
 
 // Path of another disc of the set: "... (Disc 1).cue" -> "... (Disc N).cue".
+#if FE_HAVE_WINDOW
+// --download-hd-cache best|seedvr2: the prepared movie cache, ready-made, from
+// the project's Google Drive (the same file Build HD cache makes, so nothing
+// has to be enlarged on this PC).
+int downloadHdCache(const std::string& which, const std::filesystem::path& cacheDir) {
+    const bool seedvr = which == "seedvr2";
+    if (!seedvr && which != "best") {
+        std::fprintf(stderr, "--download-hd-cache takes best or seedvr2\n");
+        return 2;
+    }
+    const wchar_t* id = seedvr ? L"1TJpR2ChGlWLUKFdza4UcWvlQYSFzXwGf" : L"1uETa86cDzfo9x_5jqYEnUxlMXWbfZa_5";
+    const wchar_t* name = seedvr ? L"seedvr2.vpack" : L"hdcache.vpack";
+    // confirm=t skips Drive's "too large to scan for viruses" page
+    const std::wstring url = std::wstring(L"https://drive.usercontent.google.com/download?id=") + id + L"&export=download&confirm=t";
+    std::error_code ec;
+    std::filesystem::create_directories(cacheDir, ec);
+    const auto target = cacheDir / name;
+    const auto tmp = cacheDir / (std::wstring(name) + L".download");
+    std::printf("download  %s into %s\n", seedvr ? "seedvr2.vpack (SeedVR2 movies)" : "hdcache.vpack (high AI movies)",
+                cacheDir.string().c_str());
+    std::fflush(stdout);
+    // curl.exe comes with Windows 10 and later; it follows Drive's redirects and shows the progress
+    wchar_t sys[MAX_PATH];
+    GetSystemDirectoryW(sys, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(sys) + L"\\curl.exe\" -L --fail --retry 3 -C - --progress-bar -o \"" +
+                       tmp.wstring() + L"\" \"" + url + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    DWORD code = 1;
+    if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    const auto size = std::filesystem::file_size(tmp, ec);
+    if (code != 0 || ec || size < (1u << 20)) {  // a small file is an error page from Drive, not the cache
+        if (size < (1u << 20)) std::filesystem::remove(tmp, ec);  // else kept: the next try carries on from it
+        std::printf("(error %lu) The download failed. Check the internet connection and try again, or download %ls by hand "
+                    "(links in the README) and put it in %s.\n",
+                    static_cast<unsigned long>(code), name, cacheDir.string().c_str());
+        return 1;
+    }
+    std::filesystem::rename(tmp, target, ec);
+    if (ec) {
+        std::printf("Could not replace %s (is the game running?): %s\n", target.string().c_str(), ec.message().c_str());
+        return 1;
+    }
+    std::printf("Done: %s (%llu MB). Choose \"%s\" for Video in the launcher.\n", target.string().c_str(),
+                static_cast<unsigned long long>(size >> 20), seedvr ? "SeedVR2 - best quality" : "AI upscale - high");
+    return 0;
+}
+#endif
+
 // --disc2/--disc3/--disc4: the other discs' paths given outright (RecompLauncher
 // passes each disc it was given); otherwise found next to disc 1 by name.
 std::string gDiscOverride[5];
@@ -338,6 +393,7 @@ int main(int argc, char** argv) {
     if (argc < 2) return usage();
 #endif
     if (!viaLauncher) discPath = argv[1];
+    std::string downloadCache;  // --download-hd-cache best|seedvr2
     bool buildHdCache = false, buildSeedvr2 = false, checkHdCache = false, convertCache = false;
     std::string exportVideo, exportDir;  // --export-video FILE DIR: a movie's frames as PPM pictures
     unsigned frames = 0;  // 0 = play in a window until it is closed
@@ -409,6 +465,7 @@ int main(int argc, char** argv) {
         else if (a == "--install-remaster" && i + 1 < argc) installPack = argv[++i];
         else if (a == "--pause") installPause = true;
         else if (a == "--convert-hd-cache") convertCache = true;
+        else if (a == "--download-hd-cache" && i + 1 < argc) downloadCache = argv[++i];
         else if (a == "--export-video" && i + 2 < argc) {
             exportVideo = argv[++i];
             exportDir = argv[++i];
@@ -478,6 +535,17 @@ int main(int argc, char** argv) {
         }
         return r;
     }
+    if (!downloadCache.empty()) {
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        const int r = downloadHdCache(downloadCache, std::filesystem::path(exePath).parent_path() / "hdcache");
+        if (installPause) {
+            std::printf("\nPress Enter to close.");
+            std::fflush(stdout);
+            std::getchar();
+        }
+        return r;
+    }
     if (checkHdCache) {
         wchar_t exePath[MAX_PATH];
         GetModuleFileNameW(nullptr, exePath, MAX_PATH);
@@ -536,7 +604,7 @@ int main(int argc, char** argv) {
             const int number = v == "SLUS-01056" ? 2 : v == "SLUS-01057" ? 3 : v == "SLUS-01058" ? 4 : 1;
             std::string text = "The SeedVR2 HD cache has not been built for disc " + std::to_string(number) + " (" + v +
                                ").\n\nOn this disc, movies and backgrounds without a SeedVR2 picture are shown as on "
-                               "the console, not upscaled. To build it, choose \"AI upscale, SeedVR2\" in the launcher "
+                               "the console, not upscaled. To build it, choose \"SeedVR2 - best quality\" in the launcher "
                                "and press \"Build HD cache...\" (it builds every disc found next to disc 1).";
             std::printf("video   SeedVR2 cache not built for disc %d (%s)\n", number, v.c_str());
             if (viaLauncher) MessageBoxA(nullptr, text.c_str(), "FearEffectRe - SeedVR2", MB_OK | MB_ICONINFORMATION | MB_TOPMOST);

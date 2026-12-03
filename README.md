@@ -82,18 +82,30 @@ Hover the mouse over an option in the launcher for a short explanation.
 
 - **Original** shows the movies as they are on the disc (blocky on a big screen).
 - **AI upscale – fast** sharpens them with AI while you play. Works on most graphics cards.
-- **AI upscale – best** uses a much better but slower AI. The first time each picture is shown
+- **AI upscale – high** uses a much better but slower AI. The first time each picture is shown
   it can make the game stutter; after that it is kept and shown instantly. To avoid the
   stutter, press **Build HD cache…** once: it prepares every movie of all four discs ahead of
   time. Expect about an hour per disc on a fast graphics card (disc 1 took 70 minutes on an
   RTX 3090), so four to five hours for all four, and about 1 GB of disk space per disc. You
   can stop it and carry on later. The time it shows while working is only a rough guess,
   especially at the start of each disc.
-- **AI upscale – SeedVR2** gives the steadiest, cleanest movies, but it is far too slow to run
+- **SeedVR2 – best quality** gives the best-looking, steadiest, cleanest movies, but it is far too slow to run
   while you play, so it only shows movies that were prepared beforehand. Choose it, then
   press **Build HD cache…** (the launcher offers to install SeedVR2 the first time). Preparing
   all four discs takes about two days on a fast NVIDIA card and about 4 GB of space. Until a
   movie is prepared, it is shown as the original.
+
+**Skip the wait: download the prepared movies.** Press **Download HD movies…** in the launcher:
+it gets the file for the Video choice (high, or SeedVR2 when that is chosen). Or download them
+by hand and put them in a folder called `hdcache` next to `FearEffectRe.exe`:
+
+- [`hdcache.vpack`](https://drive.google.com/file/d/1uETa86cDzfo9x_5jqYEnUxlMXWbfZa_5/view?usp=sharing)
+  for **AI upscale – high** (1.2 GB)
+- [`seedvr2.vpack`](https://drive.google.com/file/d/1TJpR2ChGlWLUKFdza4UcWvlQYSFzXwGf/view?usp=sharing)
+  for **SeedVR2 – best quality** (4.1 GB)
+
+Playing prepared movies only decodes video, so SeedVR2 then works on any graphics card, not
+only NVIDIA. `FearEffectRe - --check-hd-cache` tells you if a download is damaged.
 
 ![Gameplay on the original](docs/screenshots/gameplay-original.jpg)
 
@@ -101,9 +113,9 @@ Hover the mouse over an option in the launcher for a short explanation.
 
 ![Gameplay in FearEffectRe](docs/screenshots/gameplay-feareffectre.jpg)
 
-*FearEffectRe: widescreen, 4K, AI-enhanced background ("AI upscale – best").*
+*FearEffectRe: widescreen, 4K, AI-enhanced background ("AI upscale – high").*
 
-| Original | AI upscale – best | AI upscale – SeedVR2 |
+| Original | AI upscale – high | SeedVR2 – best quality |
 |---|---|---|
 | ![Intro movie, original](docs/screenshots/movie-original.jpg) | ![Intro movie, best](docs/screenshots/movie-ai.jpg) | ![Intro movie, SeedVR2](docs/screenshots/movie-seedvr2.jpg) |
 
@@ -228,7 +240,7 @@ to clear it; press **Save**.
 
 - **The movies look like the original even though I chose SeedVR2.** SeedVR2 only shows movies
   that were prepared with **Build HD cache…**; the others are shown as the original.
-- **The game stutters now and then with "AI upscale – best".** Each picture is enhanced the
+- **The game stutters now and then with "AI upscale – high".** Each picture is enhanced the
   first time it is shown. Run **Build HD cache…** once to prepare them all.
 - **The remastered characters do not appear.** Check that **Remastered characters** is ticked
   and that the asset pack is installed (see [above](#remastered-characters)).
@@ -330,6 +342,7 @@ FearEffectRe "D:/Games/Fear Effect (USA) (Disc 1).cue" --resolution 1080p --full
 | `--saves <folder>`, `--saves none` | Memory card folder, or no memory card |
 | `--states <folder>`, `--load-state FILE` | Quick-save folder; start from a quick save |
 | `--build-hd-cache`, `--build-seedvr2-cache` | Prepare the AI movies (as the launcher button) |
+| `--download-hd-cache best\|seedvr2` | Download the prepared movies (as the launcher button; use `-` in place of the disc) |
 | `--check-hd-cache` | Check the prepared movies for damage |
 | `--verify-disc` | Check your four disc images against known good copies |
 | `--software-renderer` | Draw on the processor instead of the graphics card (slow at high resolutions) |
