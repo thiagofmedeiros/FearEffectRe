@@ -117,7 +117,7 @@ only NVIDIA. `FearEffectRe - --check-hd-cache` tells you if a download is damage
 
 | Original | AI upscale – high | SeedVR2 – best quality |
 |---|---|---|
-| ![Intro movie, original](docs/screenshots/movie-original.jpg) | ![Intro movie, best](docs/screenshots/movie-ai.jpg) | ![Intro movie, SeedVR2](docs/screenshots/movie-seedvr2.jpg) |
+| ![The hangar, original](docs/screenshots/hangar-original.jpg) | ![The hangar, AI upscale – high](docs/screenshots/hangar-ai.jpg) | ![The hangar, SeedVR2](docs/screenshots/hangar-seedvr2.jpg) |
 
 Watch the three side by side in motion (4K videos):
 
