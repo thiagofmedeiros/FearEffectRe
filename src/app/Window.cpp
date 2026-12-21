@@ -8,6 +8,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <cstdio>
 #include <windows.h>
 #include <mmsystem.h>
 #include <GL/gl.h>
@@ -57,6 +58,14 @@ struct Window::Impl {
     int vsyncEvery = 0;   // refreshes per frame, 0: off
     int interval = -1;    // swap interval set now
     LARGE_INTEGER lastPace{};
+    // Some drivers do not honour the swap interval (a driver setting that
+    // forces vsync off or "fast", G-Sync, a windowed swap interval above 1
+    // taken as 1...): the frames then run too fast or too slow. The swaps
+    // are timed for a while, and if they do not come at 59.94 Hz the
+    // program's own timer is used on that monitor.
+    bool vsyncDistrusted = false;
+    int checkFrames = 0, checkFast = 0, checkSlow = 0;
+    LONGLONG checkTime = 0;
     Controls controls = Controls::defaults();
     int volume = 100;  // percent, 0 when muted
     bool keyWas[256]{};
@@ -595,6 +604,9 @@ void Window::pace() {
         if (mon != im.monitor) {
             im.monitor = mon;
             im.vsyncEvery = 0;
+            im.vsyncDistrusted = false;
+            im.checkFrames = im.checkFast = im.checkSlow = 0;
+            im.checkTime = 0;
             MONITORINFOEXW mi{};
             mi.cbSize = sizeof mi;
             DEVMODEW dm{};
@@ -606,6 +618,7 @@ void Window::pace() {
                 if (n >= 1 && n <= 4 && std::fabs(hz / n - 59.94) < 1.0) im.vsyncEvery = n;
             }
         }
+        if (im.vsyncDistrusted) im.vsyncEvery = 0;
         const int want = fastForward() ? 0 : im.vsyncEvery;
         if (want != im.interval) {
             im.swapInterval(want);
@@ -617,8 +630,39 @@ void Window::pace() {
     if (im.vsyncEvery && !fastForward()) {
         // the swap has waited for the display; only note frames that took too long
         const LONGLONG period = im.freq.QuadPart * 1001 / 60000;
-        const bool late = im.lastPace.QuadPart && now.QuadPart - im.lastPace.QuadPart > period * 3 / 2;
+        const LONGLONG took = im.lastPace.QuadPart ? now.QuadPart - im.lastPace.QuadPart : 0;
+        const bool late = took > period * 3 / 2;
         im.lastPace = now;
+        // Is the display really timing the frames? Judged on the average
+        // over 2 seconds, again and again (the driver setting can change):
+        // single swaps come early and late around it (G-Sync, frames queued
+        // by the driver) while the rate is right. Clearly faster than
+        // 59.94 Hz: the interval is ignored. About two periods, nearly every
+        // frame: it waits twice too long (a slow game is not that regular).
+        if (took > 0 && took < im.freq.QuadPart / 4) {
+            ++im.checkFrames;
+            im.checkTime += took;
+            if (took > period * 17 / 10 && took < period * 23 / 10) ++im.checkSlow;
+            if (im.checkFrames >= 120) {
+                const LONGLONG expected = period * im.checkFrames;
+                const bool fast = im.checkTime < expected * 9 / 10;
+                const bool slow = im.checkTime > expected * 17 / 10 && im.checkSlow > 100;
+                im.checkFast = static_cast<int>(im.checkTime * 1000 / expected);  // per mille of the right time, for the log
+                im.checkTime = 0;
+                if (fast || slow) {
+                    im.vsyncDistrusted = true;
+                    im.vsyncEvery = 0;
+                    im.swapInterval(0);
+                    im.interval = 0;
+                    im.lastPace.QuadPart = 0;
+                    im.next = now;
+                    std::fprintf(stderr, "vsync: swaps not at 59.94 Hz (2 s took %d.%d%% of their time, %d of 120 frames doubled), using the timer\n",
+                                 im.checkFast / 10, im.checkFast % 10, im.checkSlow);
+                    return;
+                }
+                im.checkFrames = im.checkFast = im.checkSlow = 0;
+            }
+        }
         if (late) ++im.lateCount;
         im.recentLate = (im.recentLate << 1) | (late ? 1u : 0u);
         if (__builtin_popcount(im.recentLate) >= 3) im.lateFor = 90;

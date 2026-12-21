@@ -36,6 +36,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <io.h>
 #include <windows.h>
 #endif
 
@@ -388,6 +389,17 @@ int main(int argc, char** argv) {
         launchCheats = launch.cheats;
         viaLauncher = true;
         FreeConsole();  // started by double-click: no need for the console window
+        // FreeConsole closes the console's handles, but stdout and stderr
+        // keep the old handle values; Windows then gives the same values to
+        // the next files opened (the HD cache), and every printf would be
+        // written into them. They go to a log beside the program instead.
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        const auto log = std::filesystem::path(exePath).parent_path() / L"FearEffectRe.log";
+        if (!_wfreopen(log.c_str(), L"w", stdout)) _wfreopen(L"NUL", L"w", stdout);
+        std::fflush(stderr);
+        _dup2(_fileno(stdout), _fileno(stderr));  // one file, one position: the two do not overwrite each other
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
     }
 #else
     if (argc < 2) return usage();

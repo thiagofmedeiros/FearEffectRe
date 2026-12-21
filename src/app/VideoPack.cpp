@@ -308,9 +308,10 @@ bool VideoPack::open(const fs::path& file, std::string& error) {
             c.starts.push_back(pos);
             c.key.push_back(key ? 1 : 0);
             pos += size;
-            index_[hash] = {id, i};
         }
         if (c.offset + pos != next) break;
+        // indexed only once the record is known to be whole
+        for (uint32_t i = 0; i < n; ++i) index_[c.hashes[i]] = {id, i};
         chunks_.push_back(std::move(c));
         if (_fseeki64(file_, next, SEEK_SET) != 0) break;
         at = next;
